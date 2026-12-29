@@ -15,6 +15,7 @@
 """
 import argparse
 import json
+from datetime import date
 import os
 import re
 import sys
@@ -276,6 +277,8 @@ def render(r, name):
     out = ["==== %s ====" % name, "字数：%d  文体：%s  层次标题：%d  总分：%d  %s" % (
         r["chars"], r["genre"], r["headings"], r["total"], r["grade"])]
     out.append("  " + "  ".join("%s %d" % (k, v) for k, v in r["scores"].items()))
+    if r.get("published"):
+        out.insert(1, "  发布：%s（距今 %d 个月）" % (r["published"], r["age_months"]))
     out.append("  指标：数字/千字 %.1f  观点句/千字 %.1f  问题/千字 %.1f  办法/千字 %.1f  套话/千字 %.1f  八股词/千字 %.1f  短句占比 %.0f%%" % (
         r["numbers_per_k"], r["viewpoint_per_k"], r["problem_per_k"], r["measure_per_k"], r["filler_per_k"], r["hedge_per_k"], r["short_sentence_ratio"] * 100))
     for n in r["notes"]["扣"]:
@@ -292,12 +295,32 @@ def main():
     ap.add_argument("files", nargs="*", help="文章文件路径，- 表示标准输入")
     ap.add_argument("--genre", default=None)
     ap.add_argument("--source-level", type=int, default=None, choices=[1, 2, 3])
+    ap.add_argument("--published", default=None, help="发布日期，年-月-日，用于判断是否超过一年")
+    ap.add_argument("--today", default=None, help="用来计算距今月数的日期，默认今天")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args()
+    today = None
+    if a.today:
+        today = date(int(a.today[:4]), int(a.today[5:7]), int(a.today[8:10]))
+    elif a.published:
+        today = date.today()
     items = []
     for f in a.files or ["-"]:
         raw = sys.stdin.read() if f == "-" else open(f, encoding="utf-8", errors="replace").read()
-        items.append((f, evaluate(raw, a.genre, a.source_level)))
+        r = evaluate(raw, a.genre, a.source_level)
+        if a.published:
+            try:
+                pub = date(int(a.published[:4]), int(a.published[5:7]), int(a.published[8:10]))
+                months = (today.year - pub.year) * 12 + today.month - pub.month - (1 if today.day < pub.day else 0)
+                r["published"] = a.published
+                r["age_months"] = months
+                if months > 12:
+                    r["veto"].append("发布于 %s，距今 %d 个月，超过一年，不作为联网参照" % (a.published, months))
+                else:
+                    r["notes"]["加"].append("发布于 %s，距今 %d 个月，在近一年内（时效合格）" % (a.published, months))
+            except (ValueError, TypeError):
+                pass
+        items.append((f, r))
     if a.json:
         print(json.dumps([dict(file=n, **r) for n, r in items], ensure_ascii=False, indent=1))
     else:
