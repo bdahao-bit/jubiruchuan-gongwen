@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 在范文库中按关键词检索，输出最相关的几篇范文，供 AI 通读后再写作。
+私藏往期文章的"写作骨架"（references/骨架库/）也会一起检索，结果里标为［骨架］，只有结构和小标题，没有正文。
 
 用法（在 skill 根目录运行）：
     python3 scripts/search_articles.py "营商环境 惠企"
@@ -20,7 +21,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REF_DIR = os.path.join(ROOT, "references")
-INDEX_FILES = [os.path.join(REF_DIR, "articles_index.json"), os.path.join(REF_DIR, "_私藏_index.json")]
+INDEX_FILES = [os.path.join(REF_DIR, "articles_index.json"), os.path.join(REF_DIR, "_私藏_index.json"),
+               os.path.join(REF_DIR, "skeletons_index.json")]
 MARKDOWN_INDEX = os.path.join(REF_DIR, "文章索引.md")
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -34,8 +36,9 @@ def load_index():
             continue
         with open(path, encoding="utf-8") as f:
             for it in json.load(f):
-                if it["path"] not in seen:
-                    seen.add(it["path"])
+                key = (it["path"], it["title"])
+                if key not in seen:
+                    seen.add(key)
                     items.append(it)
     return items
 
@@ -45,6 +48,8 @@ def bigrams(term):
 
 
 def read_body(item):
+    if item.get("skeleton") and item.get("text") is not None:
+        return item["title"] + " " + item["text"]
     path = os.path.join(ROOT, item["path"])
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
@@ -136,18 +141,29 @@ def main():
         len(results), min(args.top, len(results))))
     print()
     for rank, (score, hits, it) in enumerate(results[:args.top], 1):
-        tag = "［私藏］" if it.get("private") else ""
+        tag = "［私藏］" if it.get("private") else ("［骨架］" if it.get("skeleton") else "")
         print("%d. [%s] %s%s   %d 字   %s" % (rank, it["genre"], it["title"], tag, it["chars"], it["date"]))
         print("   匹配：%s" % "，".join(hits))
-        print("   摘要：%s" % it["summary"])
-        print("   文件：%s" % it["path"])
+        if it.get("skeleton"):
+            print("   骨架：%s；小标题和句式：%s" % (it["summary"], it["text"][:200]))
+            print("   所在文件：%s（同文体的骨架都汇总在这个文件里）" % it["path"])
+        else:
+            print("   摘要：%s" % it["summary"])
+            print("   文件：%s" % it["path"])
         print()
 
     # 建议通读：优先推荐正式文稿，而不是新闻报道、写作方法论或随笔
-    preferred = [it for s, h, it in results if it["genre"] not in ("新闻消息", "写作方法论", "原创随笔", "理论素材")]
-    suggest = [it["path"] for it in (preferred or [it for s, h, it in results])[:2]]
-    print("建议通读：%s" % "、".join(suggest))
-    print("读完整篇再写，不要只看开头。")
+    full = [it for s, h, it in results if not it.get("skeleton")]
+    preferred = [it for it in full if it["genre"] not in ("新闻消息", "写作方法论", "原创随笔", "理论素材")]
+    skel = [it for s, h, it in results if it.get("skeleton")]
+    if preferred or full:
+        suggest = [it["path"] for it in (preferred or full)[:2]]
+        print("建议通读：%s" % "、".join(suggest))
+        print("读完整篇再写，不要只看开头。")
+    if skel:
+        print("骨架参照：%s 等同文体骨架，只参照层次和小标题的写法，不要照抄句子。" % skel[0]["path"])
+    if not full and skel:
+        print("注意：本地没有同主题的全文范文，只有骨架。骨架只能用来参照结构，语言风格以 %s 中同文体的代表范文为准，或按第六节联网找范文。" % MARKDOWN_INDEX)
 
 
 if __name__ == "__main__":
